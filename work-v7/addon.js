@@ -136,18 +136,21 @@ function saveGame() {
   }
 }
 function loadFromFile() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.json,application/json';
-  input.addEventListener('change', e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = evt => applyLoadData(evt.target.result);
-    reader.onerror = () => showModal('⚠️ Could not read file', 'That file could not be opened.', ['OK']);
-    reader.readAsText(file);
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.addEventListener('cancel', () => resolve(false));
+    input.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return resolve(false);
+      const reader = new FileReader();
+      reader.onload = async evt => resolve(await applyLoadData(evt.target.result));
+      reader.onerror = async () => { await showModal('⚠️ Could not read file', 'That file could not be opened.', ['OK']); resolve(false); };
+      reader.readAsText(file);
+    });
+    input.click();
   });
-  input.click();
 }
 async function loadGame() {
   let hasLocal = false;
@@ -156,7 +159,7 @@ async function loadGame() {
   const c = await showModal('📂 Load Game', hasLocal ? 'Where should the save come from?' : 'No save found in this browser. Choose a save file instead?', opts);
   const pick = opts[c];
   if (pick === 'From this browser') return applyLoadData(localStorage.getItem('hexcrawl_save'));
-  if (pick === 'From a save file') { loadFromFile(); return 'file'; }
+  if (pick === 'From a save file') return loadFromFile();
   return false;
 }
 function validateSave(data) {
@@ -488,7 +491,7 @@ async function chooseGameType() {
     }
     if (c === 2) { gameKind = 'daily'; applyMapCode('daily-' + todayKey()); return 'new'; }
     if (c === 3) { gameKind = 'hotseat'; applyMapCode(randomMapCode()); return 'hotseat'; }
-    if (c === 4) { const r = await loadGame(); if (r === true) return 'loaded'; if (r === 'file') return 'file'; continue; }
+    if (c === 4) { if ((await loadGame()) === true) return 'loaded'; continue; }
     if (c === 5) { await showHallOfFame(); continue; }
   }
 }
@@ -544,10 +547,6 @@ async function initWorld() {
   applySettings();
   const kind = await chooseGameType();
   if (kind === 'loaded') { updateMapCodeUI(); render(); return; }
-  if (kind === 'file') {
-    // file picker is open; keep a playable default game underneath in case it is cancelled
-    gameKind = 'standard'; applyMapCode(randomMapCode());
-  }
   setupStartHex();
   if (kind === 'hotseat') {
     const n = await showModal('👥 Pass-and-play', 'How many players? Everyone explores the same map with their own kingdom. After each End Turn, pass the device to the next player.', ['2 players', '3 players', '4 players']) + 2;
