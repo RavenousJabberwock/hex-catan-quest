@@ -77,14 +77,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "Realm of the Uncharted — Hex Crawl" },
+      { name: "description", content: "A browser hex-crawl and realm-building game for desktop and mobile." },
+      { name: "author", content: "Jason Honan" },
+      { property: "og:title", content: "Realm of the Uncharted — Hex Crawl" },
+      { property: "og:description", content: "A browser hex-crawl and realm-building game for desktop and mobile." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {

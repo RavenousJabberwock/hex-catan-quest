@@ -1,24 +1,47 @@
-# Hex Catan Traveler
+# Realm of the Uncharted — Hex Crawl
 
-I have a Claude-developed game, which is a mix between a standard hex crawling adventure and Catan. I've attached the .html file. I have friends who would like to be able to play this either on desktop or mobile, but complain that it's not mobile-friendly. Can you review it and have the game determine if it's on a mobile device and present an interrface with the same functionality but more mobile-friendly? I'd like to leave this as a self-contained html5 file as it is.
+A single-file HTML5 game that mixes a classic hex-crawl adventure with Catan-style realm building. Explore a fog-covered world, gather resources, build a kingdom, fight monsters, and trade, ally or go to war with rival factions. It works on desktop and mobile.
 
-This project was built with [Lovable](https://lovable.dev).
+**The whole game is one file: [`public/hexcrawler.html`](public/hexcrawler.html).** You don't need a server, an install, or an internet connection. Download the file and open it in any modern browser.
 
-## Build with Lovable
+## Play
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/5c0bba20-b320-4b0f-aeb7-59ee89f47c34).
+- **Offline:** download `public/hexcrawler.html` and double-click it.
+- **Online:** open the hosted version at https://hexcrawler.lovable.app.
+- **Phones:** the game detects touch screens and small displays automatically and switches to a mobile layout with a bottom panel, large buttons and map controls.
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+New to the game? Read the [Player Guide](docs/PLAYER_GUIDE.md).
 
-## Development
+## Features
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+- Procedural hex world with seasons, day/night, weather and forecasts
+- 8 hero classes plus prestige classes, talents, traits, spells, crafting and equipment
+- Buildings, roads, upgrades, population, upkeep and technology research
+- Rival factions led by named leaders with personalities; diplomacy, treaties, trade, alliances, raids and Enclave bonuses
+- Victory modes: Conquest, Prosperity, Endurance, Concord and Sandbox, each with a scored end screen
+- **Map codes:** share a code so friends can play the same world
+- **Daily Challenge:** the same map for everyone each day
+- **Pass-and-play:** 2–4 players share one device, each with their own kingdom
+- **Hall of Fame:** your best scores and lifetime achievements
+- One-step **Undo**, beginner tips, larger text, colorblind-friendly colors, sound and vibration options
+- Save to the browser, or download and upload save files to move a game between devices
 
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
-```
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `public/hexcrawler.html` | The complete game (HTML, CSS and JavaScript in one file) |
+| `docs/PLAYER_GUIDE.md` | How to play |
+| `CHANGELOG.md` | Version history |
+| `LICENSE` | MIT license |
+| `src/` | A small web wrapper that shows the game full-screen on the hosted site (not needed to play offline) |
+
+## Developing
+
+Edit `public/hexcrawler.html` directly. The top of the `<script>` block lists the code sections, and every section starts with a `// ── Name ──` header. Add `?debug` to the URL, or turn on **Settings → Developer tools**, to show a panel for granting resources, triggering Wonders, spawning rivals and skipping turns.
+
+Saves are versioned (currently version 15). When you change saved data, bump `SAVE_VERSION` and keep loading older saves working.
+
+## License
+
+[MIT](LICENSE) © 2026 Jason Honan

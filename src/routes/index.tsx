@@ -1,24 +1,28 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-// No head() here: the home route inherits title/description/og/twitter from
-// __root.tsx, and ships no og:image so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+// The game itself is a single self-contained HTML5 file in public/hexcrawler.html.
+// This page simply shows it full-screen so the hosted site opens straight into the game.
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Realm of the Uncharted — Hex Crawl" },
+      { name: "description", content: "A hex-crawl adventure meets Catan-style realm building. Explore, build, trade and outwit rival factions on desktop or mobile." },
+      { property: "og:title", content: "Realm of the Uncharted — Hex Crawl" },
+      { property: "og:description", content: "Explore a fog-covered hex world, build your realm and deal with rival factions. Plays in any browser." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <iframe
+      src="/hexcrawler.html"
+      title="Realm of the Uncharted"
+      className="fixed inset-0 h-full w-full border-0"
+      allow="autoplay; fullscreen"
+    />
   );
 }
