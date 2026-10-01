@@ -705,7 +705,6 @@ const RARE_WORLD_EVENTS = [
   { name:'The Singing Stones', icon:'🪨', desc:'Standing stones hum; your masons learn their secret.', apply(){ player.resources.stone+=8; return '+8 stone'; } },
   { name:'Blessing of the World Tree', icon:'🌳', desc:'A seed of the World Tree takes root. Your body grows hardier.', apply(){ player.maxHp+=10; player.hp+=10; player.resources.wood+=5; return '+10 max HP, +5 wood'; } },
 ];
-function canLearnSchool(s){ return !s.school || unlockedSchools.has(s.school) || unlockedSchools.size < MAX_SPELL_SCHOOLS; }
 async function maybeRareWorldEvent(){
   if (player.turn < 3 || rand() > 0.03) return;
   const ev = RARE_WORLD_EVENTS[rng(0, RARE_WORLD_EVENTS.length-1)];
@@ -4784,6 +4783,7 @@ function renderCompanions() {
 function hasSpell(id) { return spellBook.some(s => s.id === id); }
 
 function canLearnSchool(school) {
+  if (school && typeof school === 'object') school = school.school;  // accepts a spell or a school name
   if (!school) return true;
   if (unlockedSchools.has(school)) return true;
   return unlockedSchools.size < MAX_SPELL_SCHOOLS;
