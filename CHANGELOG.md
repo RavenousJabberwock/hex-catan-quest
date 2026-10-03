@@ -1,5 +1,14 @@
 # Changelog
 
+## v8 — 2026-10-02
+### Added
+- Map quests: clear monster lairs, recover relics and escort caravans to a marked hex. Markers show on the map and minimap.
+- Three multi-step story quests (The Sunken Crown, Plague of the Marsh, The Last Ambassador) with choices and a one-of-a-kind item reward.
+- Deadlines on some quests, with bonus pay for timed ones.
+- Choices and dilemmas that change Renown and rival Standing.
+- Rival quests: bounties to reclaim land from an enemy, and aid requests from friendly rivals.
+- Quest panel buttons: Show on map, Deliver and Drop.
+
 ## v7 — 2026-09-28
 ### Added
 - Map codes: every game has a shareable code, and the same code always makes the same world.
