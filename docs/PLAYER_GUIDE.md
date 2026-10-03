@@ -65,3 +65,9 @@ Beginner tips, larger text, colorblind-friendly map colors, vibration and sound.
 | Abilities | 1–5 | Hero tab |
 | Mute | M | 🔊 |
 | Panels | Sidebar | ☰ |
+
+## Quests
+- **Side quests** refill each turn (up to 3). Some have a ⌛ deadline.
+- **Map quests** put a gold ring on a hex. Explore it to fight the lair boss, claim the relic or deliver the caravan. If you lose a fight, tap the hex again to retry (1 action).
+- **Story quests** (purple ring) start from turn 5. They have several steps and choices, and end with a one-of-a-kind item.
+- **Rival quests:** friendly rivals post bounties against enemies or ask for supplies (tap **Deliver**). Completing them raises Standing; failing or dropping them lowers it.

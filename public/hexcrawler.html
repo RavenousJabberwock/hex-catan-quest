@@ -68,6 +68,10 @@ canvas.grabbing { cursor: grabbing; }
 .season-autumn { color: #ffb74d; }
 .season-winter { color: #81d4fa; }
 /* Quest panel */
+.quest-item.story { border-left-color: #c9a0ff; }
+.quest-deadline { color:#d9a441; margin-left:6px; } .quest-deadline.urgent { color:#ff6b6b; font-weight:bold; }
+.quest-btns { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; } .quest-btn { padding:3px 8px !important; font-size:0.85em !important; min-height:30px; }
+
 .quest-item { background: #1a1a2e; padding: 5px 8px; border-radius: 4px; margin-bottom: 3px; font-size: 0.8em; border-left: 3px solid #e94560; }
 .quest-item.complete { border-left-color: #4ecca3; opacity: 0.7; }
 .quest-item .quest-title { color: #f0c040; font-weight: bold; }
@@ -453,7 +457,7 @@ body.mobile-interface #tip-box { bottom: auto; top: calc(78px + env(safe-area-in
       <p><strong>World Events</strong> trigger each turn with global effects.</p>
       <p><strong>Abilities</strong> unlock as you level up — powerful actions with cooldowns.</p>
       <p><strong>Combat</strong> uses D20 rolls. Crits deal double damage!</p>
-      <p><strong>Quests</strong> generate automatically — explore, build, and fight to complete them for bonus rewards.</p>
+      <p><strong>Quests</strong> generate automatically. Map quests (lairs, relics, caravans) mark a hex with a gold ring — explore it to resolve them; tap it again to retry a lost fight. Purple rings are multi-step <strong>story quests</strong> with choices and a one-of-a-kind reward. Rivals post <strong>bounties</strong> and <strong>aid requests</strong> that raise Standing. Some quests have a ⌛ deadline; failing rival quests hurts Standing.</p>
       <p><strong>Trade</strong> lets you convert 2 gold into 3 of any basic resource.</p>
       <p><strong>Achievements</strong> unlock as you hit milestones, granting permanent bonuses.</p>
       <p><strong>Research</strong> costs gold + resources to unlock advanced buildings, upgrades, and abilities.</p>
@@ -6443,6 +6447,352 @@ async function initWorld() {
   initCollapsiblePanels();
   resize();
 })();
+
+// ════════ Expanded Quests (v8): map quests, story chains, deadlines & choices, rival quests ════════
+const QUEST_CHAINS = {
+  crown: { name:'The Sunken Crown', icon:'👑', steps:[
+    { kind:'goto', icon:'📜', title:'An Old Map', desc:'Recover a waterlogged map from a forgotten camp.', arrive:'text', text:'Inside a rotted satchel you find a map marking a drowned keep.' , reward:{xp:10} },
+    { kind:'goto', icon:'💀', title:'The Drowned Knight', desc:'Drive off the Drowned Knight guarding the keep.', arrive:'combat', enemy:{ name:'Drowned Knight', text:'A knight in barnacled armor rises from the water!', enemy:'Drowned Knight', hp:26, atk:7, xp:25, loot:{gold:6} } },
+    { kind:'choice', title:'The Crown Itself', desc:'Decide the fate of the Sunken Crown.', choice:'crown' },
+  ]},
+  plague: { name:'Plague of the Marsh', icon:'🦠', steps:[
+    { kind:'build', building:'shrine', title:'Sanctuary', desc:'Build a Shrine to tend the sick.', reward:{xp:10} },
+    { kind:'goto', icon:'🧪', title:'Source of the Rot', desc:'Find where the sickness comes from.', arrive:'choice', choice:'plague' },
+    { kind:'goto', icon:'🐸', title:'The Bloated One', desc:'Slay the plague beast at its lair.', arrive:'combat', enemy:{ name:'Plague Beast', text:'A swollen marsh horror lurches toward you!', enemy:'Plague Beast', hp:30, atk:8, xp:30, loot:{gold:8} }, final:true },
+  ]},
+  envoy: { name:'The Last Ambassador', icon:'✉️', needsRival:true, steps:[
+    { kind:'goto', icon:'🧑‍💼', title:'Escort the Envoy', desc:'Escort a lost envoy to a safe waystation.', arrive:'text', text:'The envoy thanks you and hands over a sealed letter.', reward:{gold:4, xp:8} },
+    { kind:'choice', title:'The Sealed Letter', desc:'Decide what to do with the letter.', choice:'letter' },
+    { kind:'goto', icon:'🗡️', title:'Assassins', desc:'Someone wants that letter back. Ambush the assassins first.', arrive:'combat', enemy:{ name:'Assassins', text:'Masked blades drop from the trees!', enemy:'Assassins', hp:22, atk:8, xp:22, loot:{gold:10} }, final:true },
+  ]},
+};
+
+function qRewardStr(rew) { return Object.entries(rew || {}).map(([r,a]) => r === 'xp' ? `${a} XP` : `${a} ${RESOURCES[r]?.icon || ''}${r}`).join(' '); }
+function qGive(rew) {
+  Object.entries(rew || {}).forEach(([r,a]) => {
+    const amt = heroClass === 'bard' ? Math.floor(a * 1.5) : a;
+    if (r === 'xp') gainXP(amt); else if (r in player.resources) player.resources[r] += amt;
+  });
+}
+function qActiveRivals() { return rivals.map((rv, i) => ({ rv, i })).filter(o => o.rv.active); }
+function qPickTarget(minD, maxD) {
+  for (let t = 0; t < 80; t++) {
+    const d = rng(minD, maxD);
+    const q = playerPos.q + rng(-d, d), r = playerPos.r + rng(-d, d);
+    const dd = hexDist(playerPos.q, playerPos.r, q, r);
+    if (dd < minD || dd > maxD) continue;
+    const h = getHex(q, r);
+    if (h.explored || h.rivalOwner != null || !TERRAIN[h.terrain].passable) continue;
+    if (activeQuests.some(x => x.target && x.target.q === q && x.target.r === r)) continue;
+    return { q, r };
+  }
+  return null;
+}
+function qFinish(q, msg) {
+  q.complete = true;
+  completedQuestCount++;
+  if (q.reward) qGive(q.reward);
+  logEvent(`🎯 Quest Complete: ${q.name}!${q.reward ? ' Reward: ' + qRewardStr(q.reward) : ''}${msg ? ' ' + msg : ''}`, 'event');
+  showBanner(`🎯 ${q.name}`, 'Quest complete', '#f0c040');
+  if (q.target) pulseHex(q.target.q, q.target.r, '#f0c040');
+  checkAchievements();
+}
+
+// ── generating side quests ──
+function qMakeMapQuest() {
+  const roll = rng(0, 2);
+  const target = qPickTarget(3, 6);
+  if (!target) return null;
+  const deadline = player.turn + rng(9, 14);
+  if (roll === 0) {
+    const foes = [['Ogre Den','Ogre',22,6],['Wyvern Nest','Wyvern',24,7],['Bandit Hideout','Bandit Chief',18,6],['Troll Bridge','Troll',26,6]];
+    const f = foes[rng(0, foes.length - 1)];
+    return { custom:true, type:'lair', icon:'⚔️', name:`Clear the ${f[0]}`, desc:`Defeat the ${f[1]} at the marked hex.`, target, deadline, progress:0, target_n:1, complete:false,
+      enemy:{ name:f[0], text:`The ${f[1]} defends its lair!`, enemy:f[1], hp:f[2], atk:f[3], xp:18, loot:{gold:5} }, reward:{ gold:8, xp:15, ore:2 }, dropChance:0.5 };
+  }
+  if (roll === 1) return { custom:true, type:'relic', icon:'🏺', name:'Recover the Relic', desc:'Find an ancient relic at the marked hex — then decide who gets it.', target, deadline, complete:false, reward:null };
+  return { custom:true, type:'escort', icon:'🐪', name:'Escort the Caravan', desc:'Lead a merchant caravan to the marked waystation before it gives up.', target, deadline: player.turn + rng(7, 10), complete:false, reward:{ gold:12, xp:10, grain:3 }, failRenown:2 };
+}
+function qMakeRivalQuest() {
+  const list = qActiveRivals();
+  if (!list.length) return null;
+  const friends = list.filter(o => (o.rv.standing ?? 0) >= 10);
+  const foes = list.filter(o => (o.rv.standing ?? 0) < 0);
+  if (friends.length && foes.length && rng(0, 1) === 0) {
+    const a = friends[rng(0, friends.length - 1)];
+    const b = foes.find(o => o.i !== a.i);
+    if (b) return { custom:true, type:'bounty', icon:'🎯', name:`${a.rv.name}'s Bounty`, desc:`${a.rv.icon} ${a.rv.name} pays you to reclaim 2 hexes from ${b.rv.icon} ${b.rv.name}.`,
+      from:a.i, against:b.i, progress:0, need:2, deadline: player.turn + 12, complete:false, reward:{ gold:14, xp:15 }, standing:12, failStanding:5 };
+  }
+  if (friends.length) {
+    const a = friends[rng(0, friends.length - 1)];
+    const res = ['grain','wood','stone','ore'][rng(0, 3)];
+    const amt = rng(4, 7);
+    return { custom:true, type:'aid', icon:'📦', name:`Aid for ${a.rv.name}`, desc:`${a.rv.icon} ${a.rv.name} asks for ${amt} ${res}. Tap Deliver when you can spare it.`,
+      from:a.i, cost:{ [res]: amt }, deadline: player.turn + 8, complete:false, reward:{ gold: amt + 4, xp: 8 }, standing:10, failStanding:6 };
+  }
+  return null;
+}
+const qBaseGenerate = generateQuest;
+generateQuest = function () {
+  const r = rand();
+  if (r < 0.3) { const q = qMakeMapQuest(); if (q) return q; }
+  else if (r < 0.5) { const q = qMakeRivalQuest(); if (q) return q; }
+  const q = qBaseGenerate();
+  if (rand() < 0.35) { q.deadline = player.turn + q.target + rng(6, 10); q.reward = Object.fromEntries(Object.entries(q.reward).map(([k, v]) => [k, Math.ceil(v * 1.4)])); q.desc += ' (bonus pay, but timed)'; }
+  return q;
+};
+
+// ── story chains ──
+function qChainStepQuest(chainId, step) {
+  const ch = QUEST_CHAINS[chainId], st = ch.steps[step];
+  const q = { custom:true, type:'chain', chainId, step, icon: st.icon || ch.icon, name:`${ch.icon} ${ch.name} (${step + 1}/${ch.steps.length})`, desc:`${st.title}: ${st.desc}`, complete:false, reward: st.reward || null };
+  if (st.kind === 'goto') { q.target = qPickTarget(3, 7); if (!q.target) q.target = qPickTarget(2, 9); }
+  if (st.kind === 'build') q.building = st.building;
+  return q;
+}
+function qMaybeStartChain() {
+  if (activeQuests.some(q => q.type === 'chain')) return;
+  player.questChainsDone = player.questChainsDone || [];
+  if (player.turn < 5 || player.turn < (player.nextChainTurn || 0)) return;
+  const left = Object.keys(QUEST_CHAINS).filter(k => !player.questChainsDone.includes(k) && (!QUEST_CHAINS[k].needsRival || qActiveRivals().length));
+  if (!left.length) return;
+  const id = left[rng(0, left.length - 1)];
+  activeQuests.push(qChainStepQuest(id, 0));
+  logEvent(`📖 A new story begins: ${QUEST_CHAINS[id].icon} ${QUEST_CHAINS[id].name}`, 'event');
+  showBanner(`📖 ${QUEST_CHAINS[id].name}`, 'A story quest has begun', '#c9a0ff');
+}
+async function qUniqueReward() {
+  const left = UNIQUE_ITEMS.filter(u => !uniquesFound.has(u.uniqueId));
+  if (!left.length) { player.resources.gold += 25; logEvent('💰 The story ends with a hoard of 25 gold.', 'success'); return; }
+  const u = left[rng(0, left.length - 1)];
+  uniquesFound.add(u.uniqueId);
+  await offerEquipment({ ...u });
+}
+async function qAdvanceChain(q) {
+  const ch = QUEST_CHAINS[q.chainId];
+  const st = ch.steps[q.step];
+  if (q.reward) qGive(q.reward);
+  q.complete = true;
+  if (st.final || q.step >= ch.steps.length - 1) {
+    completedQuestCount++;
+    player.questChainsDone = (player.questChainsDone || []).concat(q.chainId);
+    player.nextChainTurn = player.turn + 6;
+    logEvent(`📖 Story complete: ${ch.icon} ${ch.name}!`, 'event');
+    showBanner(`📖 ${ch.name}`, 'Story complete!', '#c9a0ff');
+    if (st.final) await qUniqueReward();
+    checkAchievements();
+    return;
+  }
+  const next = qChainStepQuest(q.chainId, q.step + 1);
+  const idx = activeQuests.indexOf(q);
+  activeQuests.splice(idx, 1, next);
+  logEvent(`📖 ${ch.name}: ${ch.steps[q.step + 1].title}`, 'event');
+  if (ch.steps[q.step + 1].kind === 'choice') await qResolveChoice(next, ch.steps[q.step + 1].choice);
+}
+
+// ── choices & dilemmas ──
+function qBestRival() { return qActiveRivals().sort((a, b) => (b.rv.standing ?? 0) - (a.rv.standing ?? 0))[0]; }
+function qWorstRival() { return qActiveRivals().sort((a, b) => (a.rv.standing ?? 0) - (b.rv.standing ?? 0))[0]; }
+async function qResolveChoice(q, kind) {
+  const best = qBestRival(), worst = qWorstRival();
+  if (kind === 'crown') {
+    const opts = ['👑 Keep it (one-of-a-kind item)', '✨ Shatter it (+10 Renown, +30 XP)'];
+    if (best) opts.push(`🎁 Give it to ${best.rv.name} (+20 Standing, +5 Renown)`);
+    const p = await showModal('👑 The Sunken Crown', 'The crown hums with old power. Many would kill for it.', opts);
+    if (p === 0) { q.final = true; await qUniqueReward(); }
+    else if (p === 1) { changeRenown(10, 'shattered the Sunken Crown'); gainXP(30); }
+    else if (best) { changeStanding(best.i, 20, 'gift of the Sunken Crown'); changeRenown(5, 'generous gift'); }
+    await qAdvanceChain(q);
+  } else if (kind === 'plague') {
+    const opts = ['💊 Cure it (6 grain, 4 fish → +8 Renown, +20 XP)', '🔥 Burn the marsh (free, -4 Renown)'];
+    if (worst) opts.push(`🗣️ Blame ${worst.rv.name} (+10 gold, -15 Standing)`);
+    let p = await showModal('🧪 Source of the Rot', 'A poisoned spring feeds the marsh. Villagers beg for help — and look for someone to blame.', opts);
+    if (p === 0 && !canAfford({ grain:6, fish:4 })) { logEvent('Not enough grain and fish — you burn the marsh instead.', 'danger'); p = 1; }
+    if (p === 0) { payCost({ grain:6, fish:4 }); changeRenown(8, 'cured the marsh plague'); gainXP(20); }
+    else if (p === 1) changeRenown(-4, 'burned the marsh');
+    else if (worst) { player.resources.gold += 10; changeStanding(worst.i, -15, 'blamed for the plague'); }
+    await qAdvanceChain(q);
+  } else if (kind === 'letter') {
+    const list = qActiveRivals();
+    if (list.length < 1) { await qAdvanceChain(q); return; }
+    const opts = [`✉️ Deliver it to ${best.rv.name} (+15 Standing)`];
+    const other = list.find(o => o.i !== best.i);
+    if (other) opts.push(`🕵️ Sell its secrets to ${other.rv.name} (+15 gold, +8 with them, -12 with ${best.rv.name})`);
+    opts.push('🔥 Burn it unread (+6 Renown)');
+    const p = await showModal('✉️ The Sealed Letter', `The letter bears the seal of ${best.rv.name}.`, opts);
+    if (p === 0) changeStanding(best.i, 15, 'letter delivered');
+    else if (other && p === 1) { player.resources.gold += 15; changeStanding(other.i, 8, 'bought secrets'); changeStanding(best.i, -12, 'secrets sold'); }
+    else changeRenown(6, 'burned the letter');
+    await qAdvanceChain(q);
+  }
+}
+async function qRelicChoice(q) {
+  const best = qBestRival();
+  const opts = ['💰 Sell it (+15 gold, +10 XP)', '⛩️ Place it in a shrine (+6 Renown, +15 XP)'];
+  if (best) opts.push(`🎁 Gift it to ${best.rv.name} (+15 Standing)`);
+  const p = await showModal('🏺 Ancient Relic', 'You uncover a relic of a forgotten age. What will you do with it?', opts);
+  if (p === 0) q.reward = { gold:15, xp:10 };
+  else if (p === 1) { q.reward = { xp:15 }; changeRenown(6, 'relic enshrined'); }
+  else if (best) { q.reward = { xp:10 }; changeStanding(best.i, 15, 'relic gift'); }
+  qFinish(q);
+}
+
+// ── arriving at marked hexes ──
+async function qWin(enemy) {
+  const before = player.totalKills;
+  await runCombat({ ...enemy });
+  return player.hp > 0 && player.totalKills > before;
+}
+async function qArrive(q) {
+  if (q.type === 'lair') {
+    if (await qWin(q.enemy)) { qFinish(q); if (rand() < q.dropChance) await offerEquipment(rollEquipmentDrop(2)); }
+    else logEvent(`${q.name}: the foe still holds the lair. Return and try again.`, 'danger');
+  } else if (q.type === 'relic') await qRelicChoice(q);
+  else if (q.type === 'escort') {
+    const p = await showModal('🐪 Caravan Arrives', 'The merchants are safe. Their leader offers a choice of payment.', ['💰 Take the gold', '🤝 Ask for goodwill instead (+5 Renown, +3 gold)']);
+    if (p === 1) { q.reward = { gold:3, xp:10 }; changeRenown(5, 'generous escort'); }
+    qFinish(q);
+  } else if (q.type === 'chain') {
+    const st = QUEST_CHAINS[q.chainId].steps[q.step];
+    if (st.arrive === 'combat') {
+      if (await qWin(st.enemy)) await qAdvanceChain(q);
+      else logEvent(`${st.title}: you were driven back. Return and try again.`, 'danger');
+    } else if (st.arrive === 'choice') await qResolveChoice(q, st.choice);
+    else { await showModal(`📖 ${st.title}`, st.text || 'You find what you were looking for.', ['Continue']); await qAdvanceChain(q); }
+  }
+}
+const qBaseExplore = exploreHex;
+exploreHex = async function (q, r) {
+  const prev = getHex(q, r).rivalOwner;
+  const was = getHex(q, r).explored;
+  const res = await qBaseExplore(q, r);
+  const hex = getHex(q, r);
+  if (!was && hex.explored) {
+    if (prev != null && hex.rivalOwner == null) checkQuestProgress('reclaim', prev);
+    await qCheckArrival(q, r);
+  }
+  return res;
+};
+async function qCheckArrival(q, r) {
+  for (const quest of activeQuests.slice()) {
+    if (!quest.complete && quest.target && quest.target.q === q && quest.target.r === r && player.hp > 0) await qArrive(quest);
+  }
+  activeQuests = activeQuests.filter(x => !x.complete || x.type !== 'chain');
+  render();
+}
+// standing on an already-explored target (e.g. a failed lair fight) — tap it to retry
+const qBaseTap = handleMapTap;
+handleMapTap = async function (cx, cy) {
+  const pt = canvasWorldPoint(cx, cy);
+  const { q, r } = pixelToHex(pt.x, pt.y);
+  const hex = getHex(q, r);
+  const quest = activeQuests.find(x => !x.complete && x.target && x.target.q === q && x.target.r === r);
+  if (quest && hex.explored) {
+    if (player.actions < 1) { logEvent('Not enough actions to attempt the quest!', 'danger'); return qBaseTap(cx, cy); }
+    player.actions--; playerPos = { q, r }; selectedHex = hex;
+    await qCheckArrival(q, r);
+    return;
+  }
+  return qBaseTap(cx, cy);
+};
+
+// ── progress, deadlines, turn tick ──
+const qBaseCheck = checkQuestProgress;
+checkQuestProgress = function (eventType, detail) {
+  const all = activeQuests;
+  activeQuests = all.filter(q => !q.custom);
+  try { qBaseCheck(eventType, detail); } finally { activeQuests = all; }
+  all.forEach(q => {
+    if (!q.custom || q.complete) return;
+    if (q.type === 'bounty' && eventType === 'reclaim' && detail === q.against) {
+      q.progress++;
+      if (q.progress >= q.need) { qFinish(q); changeStanding(q.from, q.standing, 'bounty fulfilled'); changeStanding(q.against, -5, 'territory taken'); }
+    }
+    if (q.type === 'chain' && eventType === 'build' && q.building === detail) qAdvanceChain(q).then(() => { activeQuests = activeQuests.filter(x => !(x.complete && x.type === 'chain')); render(); });
+  });
+};
+function qDeliverAid(q) {
+  if (!canAfford(q.cost)) { logEvent(`Not enough to deliver ${qRewardStr(q.cost)}.`, 'danger'); return; }
+  payCost(q.cost);
+  qFinish(q);
+  changeStanding(q.from, q.standing, 'aid delivered');
+  render();
+}
+tickQuests = function () {
+  activeQuests.forEach(q => {
+    if (q.complete || !q.deadline || player.turn <= q.deadline) return;
+    q.complete = true; q.failed = true;
+    logEvent(`⌛ Quest failed: ${q.name} — time ran out.`, 'danger');
+    if (q.failStanding != null && rivals[q.from]?.active) changeStanding(q.from, -q.failStanding, 'a promise broken');
+    if (q.failRenown) changeRenown(-q.failRenown, 'caravan abandoned');
+  });
+  activeQuests = activeQuests.filter(q => !q.complete);
+  while (activeQuests.filter(q => q.type !== 'chain').length < MAX_QUESTS) activeQuests.push(generateQuest());
+  qMaybeStartChain();
+  checkQuestProgress('turn', null);
+};
+
+// ── quest panel ──
+renderQuests = function () {
+  const ql = document.getElementById('quest-list');
+  if (!activeQuests.length) { ql.innerHTML = '<p style="color:#666">No active quests</p>'; return; }
+  ql.innerHTML = '';
+  activeQuests.slice().sort((a, b) => (b.type === 'chain') - (a.type === 'chain')).forEach(q => {
+    const div = document.createElement('div');
+    div.className = 'quest-item' + (q.complete ? ' complete' : '') + (q.type === 'chain' ? ' story' : '');
+    let prog = '';
+    if (!q.custom) prog = `${q.progress}/${q.target} (${Math.min(100, Math.floor(q.progress / q.target * 100))}%)`;
+    else if (q.type === 'bounty') prog = `${q.progress}/${q.need} hexes reclaimed`;
+    else if (q.target) prog = `📍 ${hexDist(playerPos.q, playerPos.r, q.target.q, q.target.r)} hexes away`;
+    const left = q.deadline ? q.deadline - player.turn : null;
+    const dl = left != null ? `<span class="quest-deadline${left <= 2 ? ' urgent' : ''}">⌛ ${left <= 0 ? 'last turn' : left + ' turns left'}</span>` : '';
+    const rew = q.reward ? `Reward: ${qRewardStr(q.reward)}${q.standing ? ` · +${q.standing} Standing` : ''}` : (q.type === 'relic' ? 'Reward: your choice' : q.type === 'chain' ? 'Story quest' : '');
+    div.innerHTML = `<div class="quest-title">${q.custom ? (q.icon || '🎯') : '🎯'} ${q.name}</div><div class="quest-desc">${q.desc}</div>
+      <div class="quest-progress">${prog} ${dl}</div>${rew ? `<div class="quest-reward">${rew}</div>` : ''}<div class="quest-btns"></div>`;
+    const btns = div.querySelector('.quest-btns');
+    const add = (label, fn) => { const b = document.createElement('button'); b.className = 'btn quest-btn'; b.textContent = label; b.addEventListener('click', fn); btns.appendChild(b); };
+    if (q.target && !q.complete) add('📍 Show', () => { const p = hexToPixel(q.target.q, q.target.r); cam.x = p.x; cam.y = p.y; pulseHex(q.target.q, q.target.r, '#f0c040'); if (typeof closeMobilePanels === 'function' && isMobileInterface()) closeMobilePanels(); render(); });
+    if (q.type === 'aid' && !q.complete) add(`📦 Deliver ${qRewardStr(q.cost)}`, () => qDeliverAid(q));
+    if (q.type !== 'chain' && !q.complete) add('✖ Drop', () => {
+      if (q.failStanding != null && rivals[q.from]?.active) changeStanding(q.from, -Math.ceil(q.failStanding / 2), 'quest refused');
+      activeQuests = activeQuests.filter(x => x !== q); logEvent(`Dropped quest: ${q.name}`, 'info'); render();
+    });
+    ql.appendChild(div);
+  });
+};
+
+// ── map markers ──
+const qBaseFeedback = drawFeedback;
+drawFeedback = function (c) {
+  const t = performance.now() / 400;
+  activeQuests.forEach(q => {
+    if (q.complete || !q.target) return;
+    const p = hexToPixel(q.target.q, q.target.r);
+    c.save();
+    c.beginPath(); c.arc(p.x, p.y, HEX_SIZE * (0.55 + 0.06 * Math.sin(t)), 0, Math.PI * 2);
+    c.strokeStyle = q.type === 'chain' ? '#c9a0ffdd' : '#f0c040dd'; c.lineWidth = 2.5; c.setLineDash([4, 3]); c.stroke();
+    c.font = `${HEX_SIZE * 0.45}px serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(q.icon || '❗', p.x, p.y - HEX_SIZE * 0.05);
+    c.restore();
+  });
+  qBaseFeedback(c);
+};
+const qBaseMinimap = renderMinimap;
+renderMinimap = function () {
+  qBaseMinimap();
+  try {
+    const mm = document.getElementById('minimap'); if (!mm) return;
+    const mc = mm.getContext('2d'); const { sc, ox, oy } = mmTransform;
+    activeQuests.forEach(q => {
+      if (q.complete || !q.target) return;
+      const p = hexToPixel(q.target.q, q.target.r);
+      mc.fillStyle = q.type === 'chain' ? '#c9a0ff' : '#f0c040';
+      mc.beginPath(); mc.arc(p.x * sc + ox, p.y * sc + oy, 3, 0, Math.PI * 2); mc.fill();
+    });
+  } catch (e) {}
+};
+
 </script>
 
 
